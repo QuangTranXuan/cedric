@@ -39,6 +39,23 @@ export const POINT_TARGETS = {
 
 export type PointTarget = keyof typeof POINT_TARGETS;
 
+/** Screens the agent can move to by voice, with an element that shows the screen has rendered. */
+export const PLACES = {
+  pipeline_board: { hash: '#Opportunity', ready: '.kanban-head', caption: 'All deals by stage' },
+  home: { hash: '#Home', ready: '.dashlet', caption: 'Home' },
+} as const;
+
+export type Place = keyof typeof PLACES;
+
+export const SCROLL_DIRECTIONS = ['up', 'down', 'top', 'bottom'] as const;
+
+export type ScrollDirection = (typeof SCROLL_DIRECTIONS)[number];
+
+export interface ScrollOutcome {
+  position: 'top' | 'middle' | 'bottom';
+  moved: boolean;
+}
+
 const STAGE_CELL = POINT_TARGETS.stage_field;
 const VIEW_TIMEOUT_MS = 15_000;
 /** The public demo sometimes serves its ~1 MB of scripts very slowly; give the first load room. */
@@ -47,6 +64,18 @@ const LOGIN_TIMEOUT_MS = 90_000;
 const SHOW_BEFORE_ACT_MS = 700;
 const SAVE_VERIFY_TIMEOUT_MS = 8_000;
 const SAVE_VERIFY_POLL_MS = 400;
+const BACK_TIMEOUT_MS = 5_000;
+/** Time for Espo to render the screen it returns to; there is no single element every screen shares. */
+const BACK_SETTLE_MS = 800;
+/** One "scroll down" moves this share of the window height, so some context stays visible. */
+const SCROLL_STEP = 0.8;
+const SCROLL_ANIMATION_MS = 500;
+
+/** The parts of the browser Navigation API that goBack uses (not in every TS DOM lib). */
+interface NavigationLike {
+  currentEntry: { index: number } | null;
+  entries(): Array<{ url: string | null }>;
+}
 
 export class CrmError extends Error {
   constructor(
@@ -296,10 +325,74 @@ export class EspoDriver {
     return this.readRecordView();
   }
 
+  /** Move to a named screen and wait until it has rendered. */
+  async goTo(place: Place): Promise<Record<string, unknown>> {
+    await this.openPlace(place);
+    await this.highlight('.page-header', PLACES[place].caption, false);
+    return this.describeScreen();
+  }
+
+  private async openPlace(place: Place): Promise<void> {
+    const { hash, ready } = PLACES[place];
+    await this.goToHash(hash);
+    await this.page.waitForFunction(
+      ({ hash, ready }) => window.location.hash === hash && !!document.querySelector(ready),
+      { hash, ready },
+      { timeout: VIEW_TIMEOUT_MS },
+    );
+  }
+
+  /**
+   * Go to the previous screen inside the CRM. Refuses when the previous history entry is outside
+   * the app (the blank page the browser started on), because leaving it would blank the live view.
+   * The app root without a hash is fine: once logged in, Espo shows the home page there.
+   */
+  async goBack(): Promise<Record<string, unknown>> {
+    const before = await this.page.evaluate(() => {
+      const nav = (window as unknown as { navigation?: NavigationLike }).navigation;
+      const current = nav?.currentEntry;
+      const previous = current ? nav.entries()[current.index - 1] : undefined;
+      if (!previous?.url) return null;
+      const prev = new URL(previous.url);
+      const here = new URL(window.location.href);
+      const sameApp = prev.origin === here.origin && prev.pathname === here.pathname;
+      return sameApp ? window.location.hash : null;
+    });
+    if (before === null) throw new CrmError('There is no earlier CRM screen to go back to.', 'NO_PREVIOUS');
+    await this.page.evaluate(() => window.history.back());
+    await this.page
+      .waitForFunction((h) => window.location.hash !== h, before, { timeout: BACK_TIMEOUT_MS })
+      .catch(() => {
+        throw new CrmError('The screen did not change after going back.', 'NO_PREVIOUS');
+      });
+    await this.page.waitForTimeout(BACK_SETTLE_MS);
+    return this.describeScreen();
+  }
+
+  /** Scroll the page; the viewer sees it move. Reports where the page ends up. */
+  async scroll(direction: ScrollDirection): Promise<ScrollOutcome> {
+    const outcome = await this.page.evaluate(
+      ({ direction, step }) => {
+        const root = document.scrollingElement ?? document.documentElement;
+        const max = Math.max(0, root.scrollHeight - window.innerHeight);
+        const start = root.scrollTop;
+        const by = window.innerHeight * step;
+        const wanted =
+          direction === 'top' ? 0 : direction === 'bottom' ? max : start + (direction === 'down' ? by : -by);
+        const target = Math.min(max, Math.max(0, wanted));
+        window.scrollTo({ top: target, behavior: 'smooth' });
+        const position: 'top' | 'middle' | 'bottom' = target <= 2 ? 'top' : target >= max - 2 ? 'bottom' : 'middle';
+        return { position, moved: Math.abs(target - start) > 2 };
+      },
+      { direction, step: SCROLL_STEP },
+    );
+    await this.page.waitForTimeout(SCROLL_ANIMATION_MS);
+    return outcome;
+  }
+
   /** Show the Kanban board and highlight one deal's card. Returns the column it sits in. */
   async showOnBoard(id: string): Promise<{ column: string | null }> {
-    await this.goToHash('#Opportunity');
-    await this.page.locator('.kanban-head').waitFor({ timeout: VIEW_TIMEOUT_MS });
+    await this.openPlace('pipeline_board');
     const card = this.page.locator(`.item[data-id="${id}"]`).first();
     try {
       await card.waitFor({ timeout: 5_000 });
@@ -328,6 +421,7 @@ export class EspoDriver {
       );
       return { ...base, screen: 'opportunity_board', columns };
     }
+    if (hash === PLACES.home.hash || hash === '' || hash === '#') return { ...base, screen: 'home' };
     return { ...base, screen: 'other' };
   }
 

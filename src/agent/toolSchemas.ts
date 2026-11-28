@@ -1,4 +1,4 @@
-import { POINT_TARGETS } from '../crm/espoDriver.ts';
+import { POINT_TARGETS, SCROLL_DIRECTIONS } from '../crm/espoDriver.ts';
 import { STAGES } from '../crm/stages.ts';
 
 /** Tools exposed to Claude (Messages API format). Descriptions are part of the prompt. */
@@ -70,6 +70,25 @@ export const TOOL_SCHEMAS = [
         caption: { type: 'string', description: 'Two to five words shown next to the highlight.' },
       },
       required: ['target', 'caption'],
+    },
+  },
+  {
+    name: 'go_to',
+    description:
+      'Move the screen. back = the previous CRM screen; open_deal = the detail page (summary) of the deal last opened; pipeline_board = all deals by stage; home = the dashboard. Leaving a deal discards an unsaved stage pick. Returns what the new screen shows.',
+    input_schema: {
+      type: 'object',
+      properties: { place: { type: 'string', enum: ['back', 'open_deal', 'pipeline_board', 'home'] } },
+      required: ['place'],
+    },
+  },
+  {
+    name: 'scroll',
+    description: 'Scroll the current screen so the user sees more. Returns whether the page is now at the top, middle or bottom.',
+    input_schema: {
+      type: 'object',
+      properties: { direction: { type: 'string', enum: [...SCROLL_DIRECTIONS] } },
+      required: ['direction'],
     },
   },
 ] as const;

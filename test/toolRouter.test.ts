@@ -51,6 +51,19 @@ class FakeCrm implements CrmPort {
   async point() {
     return true;
   }
+  async goBack() {
+    this.calls.push('back');
+    return { screen: 'opportunity_board' };
+  }
+  async goTo(place: 'pipeline_board' | 'home') {
+    this.calls.push(`goTo:${place}`);
+    this.view = null;
+    return { screen: place };
+  }
+  async scroll(direction: string) {
+    this.calls.push(`scroll:${direction}`);
+    return { position: direction === 'top' ? ('top' as const) : ('middle' as const), moved: true };
+  }
 }
 
 describe('ToolRouter', () => {
@@ -144,6 +157,60 @@ describe('ToolRouter', () => {
   ])('rejects a malformed deal id in %s', async (tool, args) => {
     expect(await router.run(tool, args)).toMatchObject({ ok: false, code: 'BAD_ID' });
     expect(crm.calls).toEqual([]);
+  });
+
+  describe('screen navigation', () => {
+    it.each(['home', 'pipeline_board'])('goes to %s and drops an unsaved pick on the way', async (place) => {
+      await openAndPick('proposal');
+      const r = await router.run('go_to', JSON.stringify({ place }));
+      router.noteUserTurn();
+      expect(r).toMatchObject({ ok: true, screen: place });
+      expect(crm.calls).toEqual(expect.arrayContaining(['cancel', `goTo:${place}`]));
+      expect(await router.run('save_stage', '{}')).toMatchObject({ ok: false, code: 'NOTHING_PICKED' });
+    });
+
+    it('goes back to the previous screen', async () => {
+      await router.run('open_opportunity', '{"id":"d1"}');
+      const r = await router.run('go_to', '{"place":"back"}');
+      expect(r).toMatchObject({ ok: true, screen: 'opportunity_board' });
+      expect(crm.calls).toContain('back');
+    });
+
+    it('returns to the open deal from another screen', async () => {
+      await router.run('open_opportunity', '{"id":"d1"}');
+      await router.run('go_to', '{"place":"home"}');
+      const r = await router.run('go_to', '{"place":"open_deal"}');
+      expect(r).toMatchObject({ ok: true, deal: 'Bulk Order #24', current_stage: 'Qualification' });
+      expect(crm.calls.at(-1)).toBe('open:d1');
+    });
+
+    it('says so when the open deal is already on screen, keeping its pick', async () => {
+      await openAndPick('proposal');
+      const r = await router.run('go_to', '{"place":"open_deal"}');
+      router.noteUserTurn();
+      expect(r).toMatchObject({ ok: true, already_here: true, deal: 'Bulk Order #24' });
+      expect(crm.calls).toContain('scroll:top');
+      expect(crm.calls).not.toContain('cancel');
+      expect(await router.run('save_stage', '{}')).toMatchObject({ ok: true, verified: true });
+    });
+
+    it('refuses open_deal before any deal was opened', async () => {
+      expect(await router.run('go_to', '{"place":"open_deal"}')).toMatchObject({ ok: false, code: 'NO_DEAL' });
+    });
+
+    it('rejects an unknown place', async () => {
+      expect(await router.run('go_to', '{"place":"settings"}')).toMatchObject({ ok: false, code: 'UNKNOWN_PLACE' });
+      expect(crm.calls).toEqual([]);
+    });
+
+    it('scrolls the current screen', async () => {
+      expect(await router.run('scroll', '{"direction":"down"}')).toMatchObject({ ok: true, position: 'middle' });
+      expect(crm.calls).toEqual(['scroll:down']);
+    });
+
+    it('rejects an unknown scroll direction', async () => {
+      expect(await router.run('scroll', '{"direction":"sideways"}')).toMatchObject({ ok: false, code: 'UNKNOWN_DIRECTION' });
+    });
   });
 
   it('resolves "next" relative to the current stage', async () => {

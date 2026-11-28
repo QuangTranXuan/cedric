@@ -1,4 +1,15 @@
-import { CrmError, POINT_TARGETS, type OpportunitySummary, type PointTarget, type RecordView } from '../crm/espoDriver.ts';
+import {
+  CrmError,
+  PLACES,
+  POINT_TARGETS,
+  SCROLL_DIRECTIONS,
+  type OpportunitySummary,
+  type Place,
+  type PointTarget,
+  type RecordView,
+  type ScrollDirection,
+  type ScrollOutcome,
+} from '../crm/espoDriver.ts';
 import { resolveStage, type Stage } from '../crm/stages.ts';
 import { TOOL_NAMES } from './toolSchemas.ts';
 
@@ -13,6 +24,9 @@ export interface CrmPort {
   showOnBoard(id: string): Promise<{ column: string | null }>;
   describeScreen(): Promise<Record<string, unknown>>;
   point(target: PointTarget, caption: string): Promise<boolean>;
+  goBack(): Promise<Record<string, unknown>>;
+  goTo(place: Place): Promise<Record<string, unknown>>;
+  scroll(direction: ScrollDirection): Promise<ScrollOutcome>;
 }
 
 export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; error: string; code: string; hint?: string };
@@ -88,6 +102,10 @@ export class ToolRouter {
         return { ok: true, ...(await this.crm.describeScreen()), unsaved_pick: this.pendingSummary() };
       case 'point_to':
         return this.pointTo(requireString(args, 'target'), optionalString(args, 'caption') ?? '');
+      case 'go_to':
+        return this.goTo(requireString(args, 'place'));
+      case 'scroll':
+        return this.scroll(requireString(args, 'direction'));
       default:
         throw new CrmError(`Unknown tool ${name}`, 'UNKNOWN_TOOL');
     }
@@ -207,6 +225,43 @@ export class ToolRouter {
     }
     const shown = await this.crm.point(target as PointTarget, caption);
     return shown ? { ok: true } : { ok: false, code: 'NOT_VISIBLE', error: `${target} is not visible on this screen.` };
+  }
+
+  private async goTo(place: string): Promise<ToolResult> {
+    if (place === 'open_deal') return this.returnToDeal();
+    if (place !== 'back' && !(place in PLACES)) {
+      return { ok: false, code: 'UNKNOWN_PLACE', error: `Unknown place ${place}.` };
+    }
+    // Leaving the screen with an unsaved pick: discard it, as when opening another deal.
+    if (this.pending) await this.safeCancel();
+    const screen = place === 'back' ? await this.crm.goBack() : await this.crm.goTo(place as Place);
+    return { ok: true, ...screen };
+  }
+
+  private async returnToDeal(): Promise<ToolResult> {
+    const deal = this.openDeal;
+    if (!deal) return { ok: false, code: 'NO_DEAL', error: 'No deal has been opened yet.' };
+    const view = await this.crm.readRecordView().catch(() => null);
+    if (view?.id === deal.id) {
+      await this.crm.scroll('top');
+      return {
+        ok: true,
+        already_here: true,
+        deal: view.name,
+        current_stage: view.stage,
+        unsaved_pick: this.pendingSummary(),
+        note: 'This deal is already on screen (scrolled to the top). Say so and ask where they want to go.',
+      };
+    }
+    return this.open(deal.id);
+  }
+
+  private async scroll(direction: string): Promise<ToolResult> {
+    if (!(SCROLL_DIRECTIONS as readonly string[]).includes(direction)) {
+      return { ok: false, code: 'UNKNOWN_DIRECTION', error: `Unknown scroll direction ${direction}.` };
+    }
+    const { position, moved } = await this.crm.scroll(direction as ScrollDirection);
+    return { ok: true, position, ...(moved ? {} : { note: `Already at the ${position}; nothing more to scroll.` }) };
   }
 
   private async safeCancel(): Promise<void> {

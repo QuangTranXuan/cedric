@@ -78,7 +78,10 @@ without visits; the first visit wakes it in about a minute.
 5. **Ask midway**: "Wait, what does probability mean here?" → it answers, then reminds you the pick is unsaved.
 6. "Yes, save it." → it saves, checks the server, and only then says it is saved (with the new probability).
 7. "Show me on the board." → Kanban board, card highlighted in its new column.
-8. "What did you just do?" → it recounts the actions from this session, including anything that was not saved.
+8. **Move around**: "Go home", "go back", "back to the summary" (the deal page), "show all deals",
+   "scroll down". Cedric moves the screen; if you are already there it says so. Leaving the deal
+   discards an unsaved pick, and Cedric tells you.
+9. "What did you just do?" → it recounts the actions from this session, including anything that was not saved.
 
 ## How it works
 
@@ -112,7 +115,8 @@ flowchart LR
 - **Browser**: one headless Chromium on the server, one context per visitor, streamed to the page with CDP
   screencast. A highlight ring is drawn inside the CRM page, so it shows in the stream.
 - **Tools** (`src/agent/toolSchemas.ts`): `find_opportunity`, `open_opportunity`, `select_stage`,
-  `save_stage`, `cancel_stage_edit`, `show_on_pipeline_board`, `get_screen_state`, `point_to`.
+  `save_stage`, `cancel_stage_edit`, `show_on_pipeline_board`, `get_screen_state`, `point_to`,
+  `go_to` (back, the open deal, all deals, home), `scroll`.
   Reads use EspoCRM's REST API in the page session (fast, exact); actions use the visible UI (so the user
   sees where things are), each preceded by a highlight on the element about to be used.
 
@@ -128,8 +132,8 @@ The model is not trusted with the parts that matter. `ToolRouter` and the agent 
 - **Pick and save are separate tools.** `select_stage` only changes the dropdown; nothing is stored.
 - **Save needs a fresh user turn.** `save_stage` is refused (`NEEDS_CONFIRMATION`) unless the user has
   spoken since the stage was picked, so the model cannot pick and save in one breath.
-- **Corrections replace the pending pick.** Opening another deal discards an unsaved pick, so a "wrong
-  deal" correction can never save on the old record.
+- **Corrections replace the pending pick.** Opening another deal or moving to another screen discards an
+  unsaved pick, so a "wrong deal" correction can never save on the old record.
 - **Success is verified, not assumed.** After saving, the stage is read back from the server and from the
   screen; only `verified: true` lets the agent say "saved". Otherwise it reports `NOT_VERIFIED`.
 
@@ -137,7 +141,7 @@ The model is not trusted with the parts that matter. `ToolRouter` and the agent 
 
 Every session writes `traces/<timestamp>.jsonl`: user and agent text, each tool call with arguments,
 result and duration, interruptions, skipped calls and errors. Tool errors carry a code
-(`AMBIGUOUS_STAGE`, `NO_RECORD_OPEN`, `SELECT_MISMATCH`, `DROPDOWN_CLOSED`, `BROWSER_ERROR`, ...) that the
+(`AMBIGUOUS_STAGE`, `NO_RECORD_OPEN`, `NO_PREVIOUS`, `SELECT_MISMATCH`, `DROPDOWN_CLOSED`, `BROWSER_ERROR`, ...) that the
 model is told how to handle, and the action log in the panel shows ✓ / ✕ / – per step.
 
 ### Hosting safeguards
@@ -171,7 +175,7 @@ src/agent/toolSchemas.ts    tools exposed to the model
 src/agent/toolRouter.ts     tool execution, pending-change state, confirmation guard
 src/agent/sentences.ts      streamed text -> sentences to speak
 src/browser/                browser context setup, in-page highlight ring
-src/crm/espoDriver.ts       Playwright driver for EspoCRM (search, open, pick, save, verify, board)
+src/crm/espoDriver.ts       Playwright driver for EspoCRM (search, open, pick, save, verify, board, navigate)
 src/crm/stages.ts           spoken stage -> stage ("won", "next", "closed" -> ask)
 src/trace.ts                JSONL trace + server log
 web/                        page: live view, speech in/out, barge-in, panel
@@ -189,4 +193,5 @@ scripts/smoke.ts            live end-to-end check without voice
   guard, which is why the agent also asks a yes/no question naming the deal and stage.
 - **View only.** The visitor watches the CRM stream but does not click in it; Cedric drives.
 - **Board view** shows the newest deals per column; an older deal may not be visible as a card.
-- **One workflow.** Only stage changes are supported; other edits are declined.
+- **One workflow.** Only stage changes are supported; other edits are declined. Navigation covers the deal
+  page, all deals, home, back and scrolling; other CRM screens are reached only by going back.
