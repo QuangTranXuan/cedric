@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cedric · voice guide for EspoCRM</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>Cedric</h1>
+      <p>moves a deal to a new pipeline stage, with you, in a live EspoCRM demo</p>
+    </div>
+    <div class="status" data-status="idle" role="status" aria-live="polite">
+      <i class="dot" aria-hidden="true"></i><span id="status-text">Press Start and talk</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage" aria-label="Live view of the CRM">
+      <div class="screen">
+        <img id="screen" alt="Live view of the EspoCRM demo that Cedric is operating" width="1280" height="800" hidden>
+        <div class="screen-empty" id="screen-empty">
+          <p class="kicker">Live CRM view</p>
+          <p>Press <b>Start</b>. Cedric logs in to the EspoCRM demo and you watch every click here.</p>
+          <p class="hint">Try: “Move Bulk Order 56 to negotiation.” Interrupt any time; nothing is saved until you say yes.</p>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel" aria-label="Conversation with Cedric">
+      <form id="start-form" class="controls">
+        <label id="code-field" class="code" hidden>
+          <span>Access code</span>
+          <input id="access-code" type="password" autocomplete="off" maxlength="200">
+        </label>
+        <button id="start" type="submit" data-running="false">Start</button>
+      </form>
+      <p id="notice" class="notice" hidden></p>
+
+      <h2>Conversation</h2>
+      <div id="captions" class="captions" aria-live="polite">
+        <p class="empty">Captions appear here. Headphones help avoid echo.</p>
+      </div>
+
+      <form id="text-form" class="say">
+        <label for="text-input" class="sr-only">Type to Cedric</label>
+        <input id="text-input" type="text" placeholder="…or type here" autocomplete="off" maxlength="2000" disabled>
+        <button type="submit" disabled>Send</button>
+      </form>
+
+      <h2>What Cedric did</h2>
+      <ol id="actions" class="actions" aria-label="Actions"></ol>
+    </aside>
+  </main>
+</body>
+</html>

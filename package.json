@@ -1,0 +1,28 @@
+{
+  "name": "cedric-espocrm-voice-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Voice agent that guides a user through moving an EspoCRM opportunity to another pipeline stage, acting in a real browser.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --import tsx src/main.ts",
+    "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "playwright": "^1.65.1",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

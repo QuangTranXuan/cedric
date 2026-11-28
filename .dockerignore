@@ -1,0 +1,11 @@
+node_modules
+.env
+.env.*
+!.env.example
+traces
+.vitest
+.git
+*.log
+.DS_Store
+test
+scripts
