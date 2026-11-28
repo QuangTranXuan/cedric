@@ -61,15 +61,15 @@ const VIEW_TIMEOUT_MS = 15_000;
 /** The public demo sometimes serves its ~1 MB of scripts very slowly; give the first load room. */
 const LOGIN_TIMEOUT_MS = 90_000;
 /** Pause after a highlight so the viewer sees where the agent is about to act. */
-const SHOW_BEFORE_ACT_MS = 700;
+const SHOW_BEFORE_ACT_MS = 350;
 const SAVE_VERIFY_TIMEOUT_MS = 8_000;
 const SAVE_VERIFY_POLL_MS = 400;
 const BACK_TIMEOUT_MS = 5_000;
 /** Time for Espo to render the screen it returns to; there is no single element every screen shares. */
-const BACK_SETTLE_MS = 800;
+const BACK_SETTLE_MS = 400;
 /** One "scroll down" moves this share of the window height, so some context stays visible. */
 const SCROLL_STEP = 0.8;
-const SCROLL_ANIMATION_MS = 500;
+const SCROLL_ANIMATION_MS = 350;
 
 /** The parts of the browser Navigation API that goBack uses (not in every TS DOM lib). */
 interface NavigationLike {
@@ -188,17 +188,25 @@ export class EspoDriver {
   }
 
   async openOpportunity(id: string): Promise<RecordView> {
-    await this.goToHash(`#Opportunity/view/${id}`);
+    const hash = `#Opportunity/view/${id}`;
+    // Mark the stage cell of the screen we are leaving: Espo swaps the hash before it replaces the
+    // view, so without the mark the wait below could pass on the previous deal's leftover page.
+    await this.page.evaluate(
+      ({ hash, cell }) => {
+        if (window.location.hash === hash) return;
+        document.querySelectorAll(cell).forEach((el) => el.setAttribute('data-cedric-old', ''));
+      },
+      { hash, cell: STAGE_CELL },
+    );
+    await this.goToHash(hash);
     await this.page.waitForFunction(
-      ({ id, cell }) =>
-        window.location.hash === `#Opportunity/view/${id}` &&
-        !!document.querySelector(`${cell} .field`) &&
+      ({ hash, cell }) =>
+        window.location.hash === hash &&
+        !!document.querySelector(`${cell}:not([data-cedric-old]) .field`) &&
         !!document.querySelector('.page-header'),
-      { id, cell: STAGE_CELL },
+      { hash, cell: STAGE_CELL },
       { timeout: VIEW_TIMEOUT_MS },
     );
-    // Let Espo finish rendering the record before reading it.
-    await this.page.waitForTimeout(300);
     await this.highlight(STAGE_CELL, 'Stage');
     return this.readRecordView();
   }

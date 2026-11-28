@@ -48,7 +48,7 @@ call; each session's trace is written to `traces/<timestamp>.jsonl`.
 |---|---|---|
 | `ANTHROPIC_API_KEY` | required | |
 | `ANTHROPIC_API_BASE` | `https://api.anthropic.com` | e.g. `https://api.shopaikey.com` |
-| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | a fast model keeps spoken turns snappy |
+| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | a fast model keeps spoken turns snappy; larger models (Sonnet, Opus) add seconds per reply |
 | `CRM_URL` | `https://demo.us.espocrm.com/` | |
 | `PORT` | `7860` | |
 | `MAX_SESSIONS` | `3` | each session is one browser context |
@@ -112,6 +112,8 @@ flowchart LR
   results), `speechSynthesis` for Cedric's voice. Only text goes to the server.
 - **Agent**: Claude Messages API with streaming and tool use. Reply text is split into sentences and sent
   to the page as soon as each one ends, so Cedric starts speaking before the reply is complete.
+  The system prompt, tools and conversation so far are marked for prompt caching, so each turn only
+  sends the new part. Replies are kept to one or two sentences and Cedric speaks at 1.25x.
 - **Browser**: one headless Chromium on the server, one context per visitor, streamed to the page with CDP
   screencast. A highlight ring is drawn inside the CRM page, so it shows in the stream.
 - **Tools** (`src/agent/toolSchemas.ts`): `find_opportunity`, `open_opportunity`, `select_stage`,

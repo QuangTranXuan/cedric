@@ -6,6 +6,8 @@ const MAX_CAPTIONS = 40;
 const RESTART_DELAY_MS = 250;
 /** Keep a finished sentence as an echo reference this long; the mic hears speakers with a lag. */
 const ECHO_TAIL_MS = 1500;
+/** Browser voices sound natural up to about 1.3; above that words start to blur. */
+const SPEECH_RATE = 1.25;
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -125,7 +127,7 @@ const speaker = {
     const u = new SpeechSynthesisUtterance(text);
     const voice = this.pickVoice();
     if (voice) u.voice = voice;
-    u.rate = 1.05;
+    u.rate = SPEECH_RATE;
     u.onstart = () => {
       this.active = true;
       this.current = text;

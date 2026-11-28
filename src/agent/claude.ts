@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type { ContentBlockParam, MessageParam, Tool } from '@anthropic-ai/sdk/resources/messages';
-import type { ModelClient, Part, TextPart, ToolSchema, ToolUsePart, Turn } from './agentLoop.ts';
+import type { ContentBlockParam, MessageCreateParamsBase, MessageParam, Tool } from '@anthropic-ai/sdk/resources/messages';
+import type { ModelClient, ModelRequest, Part, TextPart, ToolSchema, ToolUsePart, Turn } from './agentLoop.ts';
 
 /** Spoken replies are short; this only bounds a runaway answer. */
 const MAX_TOKENS = 1024;
@@ -11,16 +11,7 @@ export function createClaudeClient(opts: { apiKey: string; baseUrl: string; mode
   const client = new Anthropic({ apiKey: opts.apiKey, baseURL: opts.baseUrl, maxRetries: 1, timeout: REQUEST_TIMEOUT_MS });
   return {
     async respond(req, onText, signal) {
-      const stream = client.messages.stream(
-        {
-          model: opts.model,
-          max_tokens: MAX_TOKENS,
-          system: req.system,
-          messages: req.messages.map(toMessageParam),
-          tools: req.tools.map(toTool),
-        },
-        { signal },
-      );
+      const stream = client.messages.stream(buildRequest(req, opts.model), { signal });
       stream.on('text', (delta) => onText(delta));
       const message = await stream.finalMessage();
       const content = message.content.flatMap((block): Array<TextPart | ToolUsePart> => {
@@ -35,8 +26,30 @@ export function createClaudeClient(opts: { apiKey: string; baseUrl: string; mode
   };
 }
 
-function toMessageParam(turn: Turn): MessageParam {
-  return { role: turn.role, content: turn.content.map(toBlock) };
+const CACHE = { type: 'ephemeral' } as const;
+
+/**
+ * Request body with two prompt-cache breakpoints, so each turn only processes what is new:
+ * the system prompt (which also covers the tools, sent before it) and the newest message block
+ * (which covers the conversation so far). The caller's request is not changed.
+ */
+export function buildRequest(req: ModelRequest, model: string): MessageCreateParamsBase {
+  const lastIndex = req.messages.length - 1;
+  const messages = req.messages.map((turn, i) => toMessageParam(turn, i === lastIndex));
+  return {
+    model,
+    max_tokens: MAX_TOKENS,
+    system: [{ type: 'text', text: req.system, cache_control: CACHE }],
+    messages,
+    tools: req.tools.map(toTool),
+  };
+}
+
+function toMessageParam(turn: Turn, cacheTail = false): MessageParam {
+  const content = turn.content.map(toBlock);
+  const tail = content.at(-1);
+  if (cacheTail && tail) content[content.length - 1] = { ...tail, cache_control: CACHE } as ContentBlockParam;
+  return { role: turn.role, content };
 }
 
 function toBlock(part: Part): ContentBlockParam {
