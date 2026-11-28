@@ -1,6 +1,6 @@
 // Cedric page: live CRM view, browser speech in and out, conversation panel.
 // Speech-to-text: Web Speech API (Chrome / Edge). Text-to-speech: speechSynthesis.
-import { isBargeIn, isLikelyEcho } from './speech.js';
+import { createTurnBuffer, isBargeIn, isLikelyEcho } from './speech.js';
 
 const MAX_CAPTIONS = 40;
 const RESTART_DELAY_MS = 250;
@@ -8,6 +8,8 @@ const RESTART_DELAY_MS = 250;
 const ECHO_TAIL_MS = 1500;
 /** Browser voices sound natural up to about 1.3; above that words start to blur. */
 const SPEECH_RATE = 1.25;
+/** Silence after the last word before the user's turn is sent. Chrome splits speech at short pauses. */
+const END_OF_TURN_MS = 1300;
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -203,6 +205,7 @@ const listener = {
     this.enabled = false;
     this.rec?.abort();
     this.rec = null;
+    turn.clear();
     clearPartial();
     render();
   },
@@ -219,10 +222,14 @@ const listener = {
           continue;
         }
         if (speaker.isBusy()) bargeIn();
-        sendUser(text);
+        turn.addFinal(text);
+        caption('you', turn.pending(), false);
       } else {
         if (speaker.isBusy() && isBargeIn(text, echoRef)) bargeIn();
-        if (!echoRef || !isLikelyEcho(text, echoRef)) caption('you', text, false);
+        if (!echoRef || !isLikelyEcho(text, echoRef)) {
+          turn.heardInterim();
+          caption('you', [turn.pending(), text].filter(Boolean).join(' '), false);
+        }
       }
     }
   },
@@ -240,6 +247,9 @@ const listener = {
     // "no-speech", "aborted", "network": onend restarts recognition.
   },
 };
+
+/** Final speech pieces wait here until the user pauses, then go out as one turn. */
+const turn = createTurnBuffer({ delayMs: END_OF_TURN_MS, onTurn: (text) => sendUser(text) });
 
 /** The user talked over Cedric: stop speaking now and tell the server to stop the reply. */
 function bargeIn() {
@@ -375,6 +385,7 @@ ui.textForm.addEventListener('submit', (e) => {
   const text = ui.textInput.value.trim();
   if (!text) return;
   if (speaker.isBusy()) bargeIn();
+  turn.clear();
   sendUser(text);
   ui.textInput.value = '';
 });

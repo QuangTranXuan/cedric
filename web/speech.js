@@ -26,3 +26,51 @@ export function isLikelyEcho(heard, spoken) {
 export function isBargeIn(interim, spoken) {
   return words(interim).length >= 2 && !isLikelyEcho(interim, spoken);
 }
+
+/**
+ * Collects final speech results into one user turn. Chrome finalizes a result after a short
+ * pause, so one sentence can arrive in pieces; the turn is sent only after `delayMs` with no
+ * new speech. Interim results (the user still talking) push the deadline back.
+ * @param {{
+ *   delayMs: number,
+ *   onTurn: (text: string) => void,
+ *   setTimer?: (fn: () => void, ms: number) => unknown,
+ *   clearTimer?: (id: any) => void,
+ * }} options timers are injectable for tests
+ */
+export function createTurnBuffer({ delayMs, onTurn, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let parts = [];
+  let timer = null;
+
+  const cancelTimer = () => {
+    if (timer !== null) clearTimer(timer);
+    timer = null;
+  };
+  const flush = () => {
+    cancelTimer();
+    if (parts.length === 0) return;
+    const text = parts.join(' ');
+    parts = [];
+    onTurn(text);
+  };
+  const arm = () => {
+    cancelTimer();
+    timer = setTimer(flush, delayMs);
+  };
+
+  return {
+    addFinal(text) {
+      parts = [...parts, text];
+      arm();
+    },
+    heardInterim() {
+      if (parts.length > 0) arm();
+    },
+    pending: () => parts.join(' '),
+    flush,
+    clear() {
+      cancelTimer();
+      parts = [];
+    },
+  };
+}
