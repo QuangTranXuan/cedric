@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Agent, INTERRUPTED_MARK } from '../src/agent/agentLoop.ts';
+import { Agent, INTERRUPTED_MARK, MODEL_ERROR_MESSAGE, STEP_LIMIT_MESSAGE } from '../src/agent/agentLoop.ts';
 import type { AgentEvents, ModelClient, ModelReply, ModelRequest, ToolRunner } from '../src/agent/agentLoop.ts';
 import { SentenceSplitter } from '../src/agent/sentences.ts';
 import type { ToolResult } from '../src/agent/toolRouter.ts';
@@ -150,7 +150,17 @@ describe('Agent', () => {
   it('reports model failures without crashing', async () => {
     const { agent, log } = makeAgent([async () => Promise.reject(new Error('proxy down'))]);
     await agent.handleUser('hi');
-    expect(log.errors[0]).toContain('proxy down');
+    expect(log.errors).toEqual([MODEL_ERROR_MESSAGE]);
+    expect(log.errors[0]).not.toContain('proxy down'); // internals stay in the trace
+    expect(agent.busy).toBe(false);
+  });
+
+  it('tells the visitor when a turn hits the step limit instead of going quiet', async () => {
+    const steps = Array.from({ length: 12 }, () => callTools(['get_screen_state', {}]));
+    const { agent, model, log } = makeAgent(steps);
+    await agent.handleUser('show me the deal');
+    expect(model.seen).toHaveLength(12);
+    expect(log.errors).toEqual([STEP_LIMIT_MESSAGE]);
     expect(agent.busy).toBe(false);
   });
 

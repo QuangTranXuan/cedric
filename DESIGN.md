@@ -76,6 +76,15 @@ The page captions Cedric from `say` and the visitor from its own recognition res
 separate `caption` message. `state.status` is `connecting`, `thinking`, `acting` or `idle`. Plain HTTP:
 `GET /config` returns `{needsAccessCode}` so the page shows the code field only when needed; `GET /health`.
 
+Limits on the socket: the upgrade needs a same-origin `Origin` header (missing is refused). Each socket
+gets a token bucket for all messages (burst 40, 20/s; over it the socket is closed with 1008) and one for
+`user` messages (burst 5, 1/s; over it the message is dropped with an `error`). Five wrong access codes
+from one IP in 10 minutes block `start` for the rest of the window. If the visitor's browser context
+dies, the server sends a fatal `error` and frees the seat.
+
+Errors the page sees are fixed sentences (`MODEL_ERROR_MESSAGE`, `STEP_LIMIT_MESSAGE`); the real cause
+goes to the trace only.
+
 ## What is reused / replaced
 
 - **Reused as is:** `crm/espoDriver.ts`, `crm/stages.ts`, `agent/toolRouter.ts` (+ tests),

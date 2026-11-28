@@ -8,12 +8,23 @@ import type { ModelClient } from '../agent/agentLoop.ts';
 import type { AppConfig } from '../config.ts';
 import { createTrace } from '../trace.ts';
 import { accessCodeMatches, parseClientMessage } from './protocol.ts';
+import { FailureLimiter, TokenBucket } from './rateLimit.ts';
+import { clientIp, sameOrigin } from './requestInfo.ts';
 import type { ServerMessage } from './protocol.ts';
 import { Session } from './session.ts';
 
 /** Drop video frames while this much is still queued for a slow visitor. */
 const MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MAX_MESSAGE_BYTES = 16 * 1024;
+/** Each user message costs a model call: allow a short burst, then about one per second. */
+const USER_MESSAGE_BURST = 5;
+const USER_MESSAGES_PER_SECOND = 1;
+/** Any message type (interrupts included); beyond this the client is misbehaving and is dropped. */
+const ANY_MESSAGE_BURST = 40;
+const ANY_MESSAGES_PER_SECOND = 20;
+/** Wrong access codes per client IP before further attempts are refused for the window. */
+const MAX_CODE_FAILURES = 5;
+const CODE_FAILURE_WINDOW_MS = 10 * 60_000;
 
 const WEB_DIR = fileURLToPath(new URL('../../web/', import.meta.url));
 const STATIC_FILES: Record<string, { file: string; type: string }> = {
@@ -43,6 +54,7 @@ export interface AppDeps {
 export function createApp(deps: AppDeps): { server: Server; closeAll: () => Promise<void> } {
   const sessions = new Set<Session>();
   let pending = 0; // sessions still logging in, counted against the limit
+  const codeFailures = new FailureLimiter(MAX_CODE_FAILURES, CODE_FAILURE_WINDOW_MS);
 
   const server = createServer((req, res) => void serveHttp(req, res, deps.config));
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
@@ -53,11 +65,13 @@ export function createApp(deps: AppDeps): { server: Server; closeAll: () => Prom
       socket.destroy();
       return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => handleSocket(ws));
+    wss.handleUpgrade(req, socket, head, (ws) => handleSocket(ws, clientIp(req)));
   });
 
-  function handleSocket(ws: WebSocket): void {
+  function handleSocket(ws: WebSocket, ip: string): void {
     let session: Session | null = null;
+    const userBucket = new TokenBucket(USER_MESSAGE_BURST, USER_MESSAGES_PER_SECOND);
+    const anyBucket = new TokenBucket(ANY_MESSAGE_BURST, ANY_MESSAGES_PER_SECOND);
     let starting = false;
     let idleTimer: NodeJS.Timeout | undefined;
 
@@ -83,7 +97,12 @@ export function createApp(deps: AppDeps): { server: Server; closeAll: () => Prom
 
     const start = async (accessCode: string) => {
       if (session || starting) return;
+      if (codeFailures.isBlocked(ip)) {
+        send({ type: 'error', message: 'Too many wrong codes. Please try again later.', fatal: true });
+        return;
+      }
       if (!accessCodeMatches(deps.config.accessCode, accessCode)) {
+        codeFailures.recordFailure(ip);
         send({ type: 'error', message: 'Wrong access code.', fatal: true });
         return;
       }
@@ -105,6 +124,10 @@ export function createApp(deps: AppDeps): { server: Server; closeAll: () => Prom
             frame: (jpeg) => {
               if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < MAX_BUFFERED_BYTES) ws.send(jpeg);
             },
+            lost: () => {
+              send({ type: 'error', message: 'The CRM browser stopped. Press Start to begin again.', fatal: true });
+              void end().then(() => ws.close());
+            },
           },
         );
         if (ws.readyState !== WebSocket.OPEN) {
@@ -124,6 +147,10 @@ export function createApp(deps: AppDeps): { server: Server; closeAll: () => Prom
 
     touch();
     ws.on('message', (data, isBinary) => {
+      if (!anyBucket.take()) {
+        ws.close(1008, 'Too many messages');
+        return;
+      }
       touch();
       const msg = isBinary ? null : parseClientMessage(data.toString());
       if (!msg) {
@@ -132,8 +159,9 @@ export function createApp(deps: AppDeps): { server: Server; closeAll: () => Prom
       }
       if (msg.type === 'start') void start(msg.accessCode);
       else if (msg.type === 'stop') void end().then(() => ws.close());
-      else if (session) session.handle(msg);
-      else send({ type: 'error', message: 'Press Start first.' });
+      else if (!session) send({ type: 'error', message: 'Press Start first.' });
+      else if (msg.type === 'user' && !userBucket.take()) send({ type: 'error', message: 'Too many messages. Please slow down.' });
+      else session.handle(msg);
     });
     ws.on('close', () => void end());
     ws.on('error', () => void end());
@@ -176,18 +204,4 @@ async function serveHttp(req: IncomingMessage, res: ServerResponse, config: AppC
     console.error('static file', entry.file, err);
     res.writeHead(500, SECURITY_HEADERS).end();
   }
-}
-
-/** Blocks cross-site pages from opening a session with a visitor's browser (CSWSH). */
-function sameOrigin(req: IncomingMessage): boolean {
-  const origin = req.headers.origin;
-  if (!origin) return true; // non-browser clients; no ambient credentials to abuse
-  let host: string;
-  try {
-    host = new URL(origin).host;
-  } catch {
-    return false;
-  }
-  const forwarded = String(req.headers['x-forwarded-host'] ?? '').split(',')[0]?.trim();
-  return host === req.headers.host || (forwarded !== '' && host === forwarded);
 }

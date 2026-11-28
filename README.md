@@ -38,7 +38,7 @@ call; each session's trace is written to `traces/<timestamp>.jsonl`.
 
 | Command | What it does |
 |---|---|
-| `npm test` | Unit tests (stage parsing, tool router safety rules, agent loop and interruption, protocol, echo filter) |
+| `npm test` | Unit tests (stage parsing, tool router safety rules, agent loop and interruption, protocol, rate limits, origin check, echo filter) |
 | `npm run typecheck` | TypeScript, strict |
 | `npm run smoke` | Live browser check without voice or model: find, open, pick, correct, save, verify, show on board, then restore the original stage. Add `-- --headed` to watch. |
 
@@ -143,7 +143,14 @@ model is told how to handle, and the action log in the panel shows ✓ / ✕ / �
 ### Hosting safeguards
 
 - `ACCESS_CODE` (compared in constant time) and `MAX_SESSIONS` cap who can spend API credit.
-- The WebSocket accepts only same-origin connections and small messages (16 KB, user text up to 2000 chars).
+- The WebSocket accepts only same-origin connections (an `Origin` header is required) and small messages
+  (16 KB, user text up to 2000 chars).
+- Rate limits per socket: user messages burst 5 then 1/s; all messages burst 40 then 20/s (over that the
+  socket is closed). Five wrong access codes from one IP block it for 10 minutes.
+- If a visitor's browser context crashes, the session ends and its seat is freed.
+- Model and proxy errors reach the page as a fixed sentence; details stay in the trace.
+- With `NODE_ENV=production` (the Docker image) the server log shows only the length of what was said;
+  the full text is still in the trace file.
 - Static files are a fixed allow-list; responses carry a CSP and `Permissions-Policy: microphone=(self)`.
 
 ## Layout
@@ -154,6 +161,8 @@ src/config.ts               env config
 src/server/app.ts           HTTP routes, WebSocket, access code, session limit, idle timeout
 src/server/session.ts       one visitor: browser context, login, screencast, agent
 src/server/protocol.ts      WebSocket message parsing
+src/server/rateLimit.ts     token bucket per socket, failed-code limiter per IP
+src/server/requestInfo.ts   same-origin check, client IP behind the proxy
 src/server/screencast.ts    CDP screencast -> JPEG frames
 src/agent/agentLoop.ts      streaming tool loop with interrupt handling
 src/agent/claude.ts         Anthropic SDK client (custom base URL)

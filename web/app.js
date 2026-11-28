@@ -306,6 +306,15 @@ function showFrame(blob) {
   if (previous) ui.screen.addEventListener('load', () => URL.revokeObjectURL(previous), { once: true });
 }
 
+/** The last frame stays on screen; its blob URL can go once the image has decoded. */
+function releaseLastFrame() {
+  const url = state.frameUrl;
+  if (!url) return;
+  state.frameUrl = null;
+  if (ui.screen.complete) URL.revokeObjectURL(url);
+  else ui.screen.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+}
+
 function start() {
   notice('');
   // speechSynthesis needs a user gesture before it may talk; this click is it.
@@ -338,6 +347,7 @@ function stop(tellServer = true) {
   state.ready = false;
   state.serverStatus = 'idle';
   ws?.close();
+  releaseLastFrame();
   ui.textInput.disabled = true;
   ui.textForm.querySelector('button').disabled = true;
   setRunning(false);

@@ -114,6 +114,38 @@ describe('ToolRouter', () => {
     expect(r).toMatchObject({ ok: false, code: 'NOTHING_PICKED' });
   });
 
+  it('drops the pick when the save throws, so a stale pick is never retried', async () => {
+    await openAndPick('proposal');
+    router.noteUserTurn();
+    crm.saveStage = async () => {
+      throw new Error('SAVE_TIMEOUT');
+    };
+    expect(await router.run('save_stage', '{}')).toMatchObject({ ok: false, code: 'BROWSER_ERROR' });
+    expect(await router.run('save_stage', '{}')).toMatchObject({ ok: false, code: 'NOTHING_PICKED' });
+  });
+
+  it('discards an unsaved pick when showing the board', async () => {
+    await openAndPick('proposal');
+    await router.run('show_on_pipeline_board', '{}');
+    router.noteUserTurn();
+    expect(crm.calls).toContain('cancel');
+    expect(await router.run('save_stage', '{}')).toMatchObject({ ok: false, code: 'NOTHING_PICKED' });
+  });
+
+  it('reports the stage before the pick as current, not saved', async () => {
+    const r = await openAndPick('proposal');
+    expect(r).toMatchObject({ ok: true, current_stage: 'Qualification', picked_stage: 'Proposal', saved: false });
+    expect(r).not.toHaveProperty('saved_stage');
+  });
+
+  it.each([
+    ['open_opportunity', '{"id":"d1\\"] , .x"}'],
+    ['show_on_pipeline_board', '{"id":"a b"}'],
+  ])('rejects a malformed deal id in %s', async (tool, args) => {
+    expect(await router.run(tool, args)).toMatchObject({ ok: false, code: 'BAD_ID' });
+    expect(crm.calls).toEqual([]);
+  });
+
   it('resolves "next" relative to the current stage', async () => {
     const r = await openAndPick('next stage');
     expect(r).toMatchObject({ ok: true, picked_stage: 'Proposal', saved: false });

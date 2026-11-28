@@ -112,6 +112,7 @@ export class ToolRouter {
   }
 
   private async open(id: string): Promise<ToolResult> {
+    if (!isRecordId(id)) return badId(id);
     if (this.pending && this.pending.id !== id) {
       // Leaving a deal with an unsaved pick: discard it so nothing is saved on the wrong record.
       await this.safeCancel();
@@ -140,7 +141,7 @@ export class ToolRouter {
     return {
       ok: true,
       deal: after.name,
-      saved_stage: view.stage,
+      current_stage: view.stage,
       picked_stage: resolved.stage,
       saved: false,
       note: 'Picked in the dropdown, NOT saved. Ask the user to confirm deal and stage before save_stage.',
@@ -160,8 +161,10 @@ export class ToolRouter {
         hint: `Ask: save ${pending.name} as ${pending.to}? Then wait for their answer.`,
       };
     }
-    const outcome = await this.crm.saveStage(pending.to);
+    // The pick is used up either way: a failed save leaves the editor in an unknown state, and
+    // retrying a stale pick could store it after the visitor has moved on.
     this.pending = null;
+    const outcome = await this.crm.saveStage(pending.to);
     if (!outcome.verified) {
       return {
         ok: false,
@@ -190,6 +193,7 @@ export class ToolRouter {
   private async showBoard(id?: string): Promise<ToolResult> {
     const target = id ?? this.openDeal?.id;
     if (!target) return { ok: false, code: 'NO_DEAL', error: 'No deal given or opened yet.' };
+    if (!isRecordId(target)) return badId(target);
     if (this.pending) await this.safeCancel();
     const { column } = await this.crm.showOnBoard(target);
     return column
@@ -217,6 +221,15 @@ export class ToolRouter {
   private pendingSummary(): Record<string, unknown> | null {
     return this.pending ? { deal: this.pending.name, from: this.pending.from, to: this.pending.to } : null;
   }
+}
+
+/** EspoCRM record ids are alphanumeric; anything else is a model mistake (and unsafe in a selector). */
+function isRecordId(id: string): boolean {
+  return /^[A-Za-z0-9]{1,64}$/.test(id);
+}
+
+function badId(id: string): ToolResult {
+  return { ok: false, code: 'BAD_ID', error: `"${id.slice(0, 40)}" is not a deal id. Use an id from find_opportunity.` };
 }
 
 function parseArgs(raw: string): Record<string, unknown> {

@@ -5,24 +5,33 @@ import type { TraceFn } from './agent/toolRouter.ts';
 /**
  * One JSONL file per run (traces/<timestamp>.jsonl) with every transcript line, tool call,
  * tool result and error, so a failed session can be replayed step by step.
- * Also prints a one-line summary to the terminal.
+ * Also prints a one-line summary to the terminal. In production the terminal line omits what was
+ * said (hosted logs are kept by the platform); the JSONL file keeps the full text.
  */
-export function createTrace(dir: string, now: () => Date = () => new Date()): { trace: TraceFn; file: string } {
+export function createTrace(
+  dir: string,
+  now: () => Date = () => new Date(),
+  logText = process.env.NODE_ENV !== 'production',
+): { trace: TraceFn; file: string } {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${now().toISOString().replace(/[:.]/g, '-')}.jsonl`);
   const trace: TraceFn = (event, data) => {
     appendFileSync(file, `${JSON.stringify({ ts: now().toISOString(), event, ...data })}\n`);
-    console.log(summarize(event, data));
+    console.log(summarize(event, data, logText));
   };
   return { trace, file };
 }
 
-function summarize(event: string, data: Record<string, unknown>): string {
+export function summarize(event: string, data: Record<string, unknown>, logText: boolean): string {
+  const said = () => {
+    const text = String(data.text ?? '');
+    return logText ? text : `(${text.length} chars)`;
+  };
   switch (event) {
     case 'user':
-      return `  you    > ${String(data.text ?? '')}`;
+      return `  you    > ${said()}`;
     case 'agent':
-      return `  cedric > ${String(data.text ?? '')}`;
+      return `  cedric > ${said()}`;
     case 'tool': {
       const result = data.result as { ok?: boolean; code?: string } | undefined;
       const status = result?.ok ? 'ok' : `FAIL ${result?.code ?? ''}`;

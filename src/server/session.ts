@@ -14,6 +14,8 @@ import { startScreencast } from './screencast.ts';
 export interface SessionOutput {
   send(msg: ServerMessage): void;
   frame(jpeg: Buffer): void;
+  /** The browser context closed on its own (crash or browser disconnect). */
+  lost(): void;
 }
 
 /**
@@ -56,6 +58,11 @@ export class Session {
         { system: SYSTEM_PROMPT, toolSchemas: TOOL_SCHEMAS, trace: deps.trace },
       );
       const session = new Session(context, stopScreencast, agent, deps.trace);
+      context.on('close', () => {
+        if (session.closed) return;
+        deps.trace('error', { where: 'browser', message: 'browser context closed unexpectedly' });
+        out.lost();
+      });
       out.send({ type: 'ready' });
       out.send({ type: 'say', text: GREETING });
       deps.trace('agent', { text: GREETING });

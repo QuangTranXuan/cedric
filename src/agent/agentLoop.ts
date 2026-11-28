@@ -11,10 +11,17 @@ export interface Turn {
   content: Part[];
 }
 
+/** A tool definition in Messages API format. */
+export interface ToolSchema {
+  name: string;
+  description: string;
+  input_schema: { type: 'object'; properties?: Record<string, unknown>; required?: readonly string[] };
+}
+
 export interface ModelRequest {
   system: string;
   messages: readonly Turn[];
-  tools: readonly unknown[];
+  tools: readonly ToolSchema[];
 }
 
 export interface ModelReply {
@@ -46,6 +53,9 @@ export interface AgentEvents {
 
 /** Safety net against a model that keeps calling tools without ever answering. */
 const MAX_STEPS_PER_TURN = 12;
+/** Shown to the visitor; the real cause goes to the trace only (it may contain proxy internals). */
+export const MODEL_ERROR_MESSAGE = 'Sorry, I could not answer just now. Please say that again.';
+export const STEP_LIMIT_MESSAGE = 'Sorry, that took too many steps and I stopped. Please tell me again what you want to do.';
 export const INTERRUPTED_MARK = '[interrupted]';
 const INTERRUPTED_RESULT = JSON.stringify({
   ok: false,
@@ -68,7 +78,7 @@ export class Agent {
     private readonly model: ModelClient,
     private readonly tools: ToolRunner,
     private readonly events: AgentEvents,
-    private readonly options: { system: string; toolSchemas: readonly unknown[]; trace?: TraceFn },
+    private readonly options: { system: string; toolSchemas: readonly ToolSchema[]; trace?: TraceFn },
   ) {}
 
   /** Read-only view for tests and tracing. */
@@ -94,7 +104,7 @@ export class Agent {
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         this.trace('error', { where: 'agent', message });
-        this.events.error(`The assistant could not answer: ${message.slice(0, 160)}`);
+        this.events.error(MODEL_ERROR_MESSAGE);
       })
       .finally(() => {
         if (this.current?.controller === controller) this.current = null;
@@ -154,6 +164,7 @@ export class Agent {
       if (signal.aborted) return;
     }
     this.trace('error', { where: 'agent', message: 'step limit reached' });
+    this.events.error(STEP_LIMIT_MESSAGE);
   }
 
   private async runTools(calls: ToolUsePart[], signal: AbortSignal): Promise<ToolResultPart[]> {
